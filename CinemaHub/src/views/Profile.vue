@@ -121,7 +121,7 @@
               </div>
               <div class="detail-row">
                 <span class="detail-label"><span class="mdi mdi-cash"></span> Total:</span>
-                <span class="price-large">${{ booking.totalPrice.toFixed(2) }}</span>
+                <span class="price-large">${{ (booking.total ?? booking.totalPrice).toFixed(2) }}</span>
               </div>
             </div>
 
@@ -331,6 +331,7 @@ export default {
     const bookingFilter = ref('all')
     const showTicketModal = ref(false)
     const selectedTicket = ref(null)
+    const movieTitles = ref({})
 
     const tabs = [
       { id: 'bookings', label: 'Bookings', icon: 'mdi-ticket' },
@@ -349,7 +350,8 @@ export default {
       bookings.value = bookingService.getUserBookings(user.value.username)
       bookings.value.sort((a, b) => new Date(b.bookingDate) - new Date(a.bookingDate))
 
-      // Load liked movies
+      // Load movies once so both liked movies and review titles can use them
+      await moviesService.loadMovies()
       await loadLikedMovies()
 
       // Load user reviews
@@ -357,8 +359,8 @@ export default {
     }
 
     const loadLikedMovies = async () => {
-      await moviesService.loadMovies()
       const allMovies = await moviesService.getAllMovies()
+      movieTitles.value = Object.fromEntries(allMovies.map(movie => [movie.id, movie.title]))
       const likedMovieIds = JSON.parse(localStorage.getItem('likedMovies') || '[]')
       likedMovies.value = allMovies.filter(movie => likedMovieIds.includes(movie.id))
     }
@@ -385,7 +387,7 @@ export default {
     const userReviewsCount = computed(() => userReviews.value.length)
     
     const totalSpent = computed(() => {
-      return confirmedBookings.value.reduce((sum, b) => sum + b.totalPrice, 0)
+      return confirmedBookings.value.reduce((sum, b) => sum + (b.total ?? b.totalPrice), 0)
     })
 
     const isPastBooking = (booking) => {
@@ -472,8 +474,7 @@ export default {
     }
 
     const getMovieTitleByReview = (movieId) => {
-      const movie = moviesService.getMovieById(movieId)
-      return movie ? movie.title : 'Unknown Movie'
+      return movieTitles.value[movieId] || 'Unknown Movie'
     }
 
     const getStars = (rating) => {

@@ -1,131 +1,150 @@
 /**
- * Socket.IO Event Handlers for Real-time Seat Management
- * 
- * This module handles WebSocket events for the seat booking system.
- * It manages room-based communication where each showtime is a separate room.
- * 
- * Key Events:
- * - join-showtime: User joins a showtime room
- * - leave-showtime: User leaves a showtime room
- * - lock-seat: User selects a seat (temporary reservation)
- * - unlock-seat: User deselects a seat
- * - confirm-booking: User completes checkout (permanent booking)
- * 
- * Broadcasting Pattern:
- * - socket.emit() - Send to sender only
- * - socket.to(room).emit() - Send to everyone in room except sender
- * - io.to(room).emit() - Send to everyone in room including sender
+ * Socket.IO event handlers for real-time seat management.
+ * Every connection must present a valid access token in handshake.auth.token;
+ * the user id comes from that token, never from event payloads.
  */
 
 import { Server as SocketIOServer, Socket } from 'socket.io'
 import { seatService } from './service'
+import { verifyAccessToken } from '../../lib/tokens'
+import { findBookableShowtime } from '../../lib/showtimes'
+
+const SEAT_PATTERN = /^[A-J]-(?:[1-9]|1[0-2])$/
+const MAX_TIMEOUT = 2_147_483_647
+const roomOf = (showtimeId: unknown) => `showtime-${showtimeId}`
+
+let activeIO: SocketIOServer | null = null
+
+export function disconnectUserSockets(userId: number) {
+    activeIO?.in(`user-${userId}`).disconnectSockets(true)
+}
+
+function showtimeIdOf(value: unknown) {
+    if (typeof value !== 'number' && typeof value !== 'string') throw new Error('Invalid showtimeId')
+    const id = Number(value)
+    if (!Number.isInteger(id) || id <= 0) throw new Error('Invalid showtimeId')
+    return String(id)
+}
+
+function seatOf(value: unknown) {
+    if (typeof value !== 'string' || !SEAT_PATTERN.test(value)) throw new Error('Invalid seat')
+    return value
+}
+
+function seatsOf(value: unknown) {
+    if (!Array.isArray(value) || value.length === 0 || value.length > 10) throw new Error('Invalid seats')
+    return value.map(seatOf)
+}
+
+function on(socket: Socket, event: string, handler: (p: Record<string, unknown>) => unknown) {
+    socket.on(event, async (p: unknown) => {
+        try {
+            if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('Invalid payload')
+            await handler(p as Record<string, unknown>)
+        } catch (e) {
+            console.error(event, e)
+            socket.emit('seat-error', { event, message: 'Invalid request' })
+        }
+    })
+}
 
 export function setupSeatSocket(io: SocketIOServer) {
-    // Handle new client connections
+    activeIO = io
+
+    io.use(async (socket, next) => {
+        try {
+            const token = socket.handshake.auth?.token
+            if (typeof token !== 'string' || !token) throw new Error('Missing token')
+            const payload = await verifyAccessToken(token)
+            if (!payload.exp || payload.exp * 1000 <= Date.now()) throw new Error('Expired token')
+            socket.data.userId = payload.id
+            socket.data.expiresAt = payload.exp * 1000
+            next()
+        } catch (e) {
+            next(new Error('Unauthorized'))
+        }
+    })
+
     io.on('connection', (socket: Socket) => {
-        console.log(`Client connected: ${socket.id}`)
+        const userId = socket.data.userId as number
+        const expiresAt = socket.data.expiresAt as number
+        socket.join(`user-${userId}`)
 
-        /**
-         * Event: User joins a showtime room
-         * Params: { showtimeId, userId }
-         */
-        socket.on('join-showtime', ({ showtimeId, userId }) => {
-            console.log(`User ${userId} joining showtime ${showtimeId}`)
+        let expiryTimer: ReturnType<typeof setTimeout> | null = null
+        const scheduleExpiry = () => {
+            const remaining = expiresAt - Date.now()
+            if (remaining <= 0) {
+                // Keep seat locks while the client refreshes its token and reconnects.
+                socket.data.expired = true
+                socket.disconnect(true)
+                return
+            }
+            expiryTimer = setTimeout(scheduleExpiry, Math.min(remaining, MAX_TIMEOUT))
+        }
+        scheduleExpiry()
 
-            // Join the Socket.IO room for this showtime
-            socket.join(`showtime-${showtimeId}`)
-
-            // Store user info in socket data for cleanup later
-            socket.data.showtimeId = showtimeId
-            socket.data.userId = userId
-
-            // Send current locked seats to the newly joined user
-            const lockedSeats = seatService.getLockedSeats(showtimeId)
-            socket.emit('initial-locked-seats', lockedSeats)
-
-            console.log(`User ${userId} joined showtime ${showtimeId}. Currently ${lockedSeats.length} seats locked.`)
+        on(socket, 'join-showtime', async (p) => {
+            const showtimeId = showtimeIdOf(p.showtimeId)
+            const { showtime, error } = await findBookableShowtime(showtimeId)
+            if (!showtime) {
+                socket.emit('showtime-error', { error })
+                return
+            }
+            const room = roomOf(showtime.id)
+            socket.join(room)
+            socket.data.showtimeId = showtime.id
+            socket.emit('initial-locked-seats', seatService.getLockedSeats(String(showtime.id), String(userId)))
         })
 
-        /**
-         * Event: User locks a seat
-         * Params: { showtimeId, seat, userId }
-         */
-        socket.on('lock-seat', ({ showtimeId, seat, userId }) => {
-            console.log(`Lock request: User ${userId} wants seat ${seat} in showtime ${showtimeId}`)
-
-            // Attempt to lock the seat with auto-expire callback
-            const result = seatService.lockSeat(
-                showtimeId,
-                seat,
-                userId,
-                (expiredSeat) => {
-                    // Callback when lock expires (after 3 minutes)
-                    console.log(`Lock expired for seat ${expiredSeat}`)
-
-                    // Broadcast to all users in the room that seat is unlocked
-                    io.to(`showtime-${showtimeId}`).emit('seat-unlocked', {
-                        seat: expiredSeat
-                    })
-                }
-            )
-
+        on(socket, 'lock-seat', async (p) => {
+            const showtimeId = showtimeIdOf(p.showtimeId)
+            const seat = seatOf(p.seat)
+            const { showtime, error } = await findBookableShowtime(showtimeId)
+            if (!showtime) {
+                socket.emit('lock-failed', { seat, error })
+                return
+            }
+            const id = String(showtime.id)
+            const room = roomOf(id)
+            const result = seatService.lockSeat(id, seat, String(userId), (expiredSeat) => {
+                io.to(room).emit('seat-unlocked', { seat: expiredSeat })
+            })
             if (result.success) {
-                // Broadcast to ALL users in the room (including sender)
-                // This ensures UI consistency across all clients
-                io.to(`showtime-${showtimeId}`).emit('seat-locked', {
-                    seat,
-                    lockedBy: userId
-                })
-
-                // Send success confirmation to sender
+                // Send to everyone else; the sender already knows it selected the seat.
+                socket.to(room).emit('seat-locked', { seat })
                 socket.emit('lock-success', { seat })
             } else {
-                // Send error to sender only
-                socket.emit('lock-failed', {
-                    seat,
-                    error: result.error
-                })
+                socket.emit('lock-failed', { seat, error: result.error })
             }
         })
 
-        /**
-         * Event: User unlocks a seat
-         * Params: { showtimeId, seat, userId }
-         */
-        socket.on('unlock-seat', ({ showtimeId, seat, userId }) => {
-            console.log(`Unlock request: User ${userId} unlocking seat ${seat}`)
-
-            const result = seatService.unlockSeat(showtimeId, seat, userId)
-
+        on(socket, 'unlock-seat', async (p) => {
+            const showtimeId = showtimeIdOf(p.showtimeId)
+            const seat = seatOf(p.seat)
+            const id = String(showtimeId)
+            const result = seatService.unlockSeat(id, seat, String(userId))
             if (result.success) {
-                // Broadcast to all users in the room
-                io.to(`showtime-${showtimeId}`).emit('seat-unlocked', { seat })
-
-                // Send confirmation to sender
+                io.to(roomOf(id)).emit('seat-unlocked', { seat })
                 socket.emit('unlock-success', { seat })
             } else {
-                socket.emit('unlock-failed', {
-                    seat,
-                    error: result.error
-                })
+                socket.emit('unlock-failed', { seat, error: result.error })
             }
         })
 
-        /**
-         * Event: User confirms booking (after checkout)
-         * Params: { showtimeId, seats, userId }
-         */
-        socket.on('confirm-booking', ({ showtimeId, seats, userId }) => {
-            console.log(`Booking confirmation: User ${userId} booking ${seats.length} seats`)
-
-            const result = seatService.confirmBooking(showtimeId, seats, userId)
-
+        on(socket, 'confirm-booking', async (p) => {
+            const showtimeId = showtimeIdOf(p.showtimeId)
+            const seats = seatsOf(p.seats)
+            const { showtime, error } = await findBookableShowtime(showtimeId)
+            if (!showtime) {
+                socket.emit('booking-failed', { error })
+                return
+            }
+            const id = String(showtime.id)
+            const result = seatService.confirmBooking(id, seats, String(userId))
             if (result.success) {
-                // Broadcast each booked seat to all users
-                seats.forEach((seat: string) => {
-                    io.to(`showtime-${showtimeId}`).emit('seat-booked', { seat })
+                seats.forEach((seat) => {
+                    io.to(roomOf(id)).emit('seat-booked', { seat })
                 })
-
                 socket.emit('booking-confirmed', { seats })
             } else {
                 socket.emit('booking-failed', {
@@ -134,55 +153,26 @@ export function setupSeatSocket(io: SocketIOServer) {
             }
         })
 
-        /**
-         * Event: User explicitly leaves a showtime
-         * Params: { showtimeId, userId }
-         */
-        socket.on('leave-showtime', ({ showtimeId, userId }) => {
-            console.log(`User ${userId} leaving showtime ${showtimeId}`)
-
-            // Unlock all seats held by this user
-            const unlockedSeats = seatService.unlockAllUserSeats(showtimeId, userId)
-
-            // Broadcast unlocked seats to remaining users
+        on(socket, 'leave-showtime', async (p) => {
+            const showtimeId = showtimeIdOf(p.showtimeId)
+            const id = String(showtimeId)
+            const unlockedSeats = seatService.unlockAllUserSeats(id, String(userId))
             unlockedSeats.forEach(seat => {
-                io.to(`showtime-${showtimeId}`).emit('seat-unlocked', { seat })
+                io.to(roomOf(id)).emit('seat-unlocked', { seat })
             })
-
-            // Leave the Socket.IO room
-            socket.leave(`showtime-${showtimeId}`)
+            socket.leave(roomOf(id))
         })
 
-        /**
-         * Event: Client disconnects (browser closed, network issue, etc.)
-         * Automatically unlocks all seats held by this user
-         */
-        socket.on('disconnect', (reason) => {
-            console.log(`Client disconnected: ${socket.id} (${reason})`)
-
-            const { showtimeId, userId } = socket.data
-
-            if (showtimeId && userId) {
-                // Unlock all seats held by this user
-                const unlockedSeats = seatService.unlockAllUserSeats(showtimeId, userId)
-
-                // Broadcast unlocked seats to remaining users
+        socket.on('disconnect', () => {
+            if (expiryTimer) clearTimeout(expiryTimer)
+            if (socket.data.expired) return
+            const { showtimeId } = socket.data
+            if (showtimeId) {
+                const unlockedSeats = seatService.unlockAllUserSeats(String(showtimeId), String(userId))
                 unlockedSeats.forEach(seat => {
-                    io.to(`showtime-${showtimeId}`).emit('seat-unlocked', { seat })
+                    io.to(roomOf(showtimeId)).emit('seat-unlocked', { seat })
                 })
-
-                console.log(`Cleaned up ${unlockedSeats.length} seats for disconnected user ${userId}`)
             }
         })
-
-        /**
-         * Event: Get seat statistics (for debugging/admin)
-         */
-        socket.on('get-stats', () => {
-            const stats = seatService.getStats()
-            socket.emit('stats', stats)
-        })
     })
-
-    console.log('Socket.IO seat management initialized')
 }

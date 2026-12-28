@@ -29,8 +29,8 @@
             <div class="movie-meta mb-3">
               <span class="badge bg-primary me-2">{{ movie.year }}</span>
               <span class="badge bg-secondary me-2">{{ movie.duration }}</span>
-              <span class="badge bg-warning text-dark me-2">
-                <span class="me-1 mdi mdi-star"></span>{{ movie.rating }}
+              <span class="badge bg-warning text-dark me-2" title="Movie score out of 10">
+                <span class="me-1 mdi mdi-star"></span>{{ movie.rating }}/10
               </span>
               <span 
                 v-for="genre in movie.genre" 
@@ -69,14 +69,17 @@
             </div>
 
             <div class="reviews-summary">
-              <h5>User Reviews</h5>
+              <h5>User Reviews <small class="text-muted">(rated out of 5)</small></h5>
               <div class="d-flex align-items-center mb-2">
-                <div class="average-rating me-3">
-                  <span class="rating-number">{{ averageRating || movie.rating }}</span>
-                  <span class="rating-stars" v-html="getStars(averageRating || movie.rating)"></span>
+                <div class="average-rating me-3" v-if="movieReviews.length > 0">
+                  <span class="rating-number">{{ averageRating }}/5</span>
+                  <span class="rating-stars" v-html="getStars(Number(averageRating))"></span>
                 </div>
                 <div class="review-count">
-                  {{ movieReviews.length }} {{ movieReviews.length === 1 ? 'Review' : 'Reviews' }}
+                  <template v-if="movieReviews.length > 0">
+                    {{ movieReviews.length }} {{ movieReviews.length === 1 ? 'Review' : 'Reviews' }}
+                  </template>
+                  <template v-else>No user reviews yet</template>
                 </div>
               </div>
               <button 
@@ -251,11 +254,11 @@
         </div>
       </div> </div>
 
-    <div v-if="showReviewModal" class="modal-overlay" @click.self="showReviewModal = false">
+    <div v-if="showReviewModal" class="modal-overlay" @click.self="closeReviewModal">
       <div class="modal-content">
         <div class="modal-header">
           <h4>{{ editingReview ? 'Edit Review' : 'Write a Review' }}</h4>
-          <button @click="showReviewModal = false" class="btn-close">×</button>
+          <button @click="closeReviewModal" class="btn-close">×</button>
         </div>
         <div class="modal-body">
           <div class="mb-3">
@@ -298,7 +301,7 @@
           <div class="text-danger mb-3" v-if="reviewError">{{ reviewError }}</div>
         </div>
         <div class="modal-footer">
-          <button @click="showReviewModal = false" class="btn btn-secondary">Cancel</button>
+          <button @click="closeReviewModal" class="btn btn-secondary">Cancel</button>
           <button @click="submitReview" class="btn btn-primary">
             {{ editingReview ? 'Update' : 'Submit' }} Review
           </button>
@@ -315,6 +318,7 @@ import moviesService from '../services/moviesService'
 import authService from '../services/authService'
 import cinemaService from '../services/cinemaService'
 import reviewService from '../services/reviewService'
+import { showtimeInstant } from '../utils/venueTime'
 
 export default {
   name: 'MovieDetail',
@@ -383,7 +387,9 @@ export default {
         await cinemaService.loadCinemas()
         
         const movieId = parseInt(route.params.id)
+        const now = new Date()
         showtimes.value = cinemaService.getShowtimesByMovieId(movieId)
+          .filter(st => showtimeInstant(st.date, st.time) > now)
         cinemas.value = cinemaService.getAllCinemas()
         
         showtimes.value = showtimes.value.map(st => {
@@ -497,10 +503,7 @@ export default {
         }
         
         movieReviews.value = reviewService.getMovieReviews(movie.value.id)
-        showReviewModal.value = false
-        reviewForm.value = { rating: 5, title: '', content: '' }
-        editingReview.value = null
-        reviewError.value = ''
+        closeReviewModal()
       } catch (error) {
         reviewError.value = error.message
       }
@@ -513,7 +516,32 @@ export default {
         title: review.title,
         content: review.content
       }
+      reviewError.value = ''
       showReviewModal.value = true
+    }
+
+    const closeReviewModal = () => {
+      showReviewModal.value = false
+      editingReview.value = null
+      reviewForm.value = { rating: 5, title: '', content: '' }
+      reviewError.value = ''
+      if (route.query.editReview !== undefined) {
+        const { editReview: _removed, ...query } = route.query
+        router.replace({ query })
+      }
+    }
+
+    // Open the review form when Profile links here with ?editReview=<id>
+    const openRequestedEditReview = () => {
+      const reviewId = Number(route.query.editReview)
+      if (!route.query.editReview || !reviewId) return
+      const review = movieReviews.value.find(r => r.id === reviewId)
+      if (review && canEditReview(review)) {
+        editReview(review)
+      } else {
+        const { editReview: _removed, ...query } = route.query
+        router.replace({ query })
+      }
     }
 
     const deleteReview = (reviewId) => {
@@ -558,7 +586,9 @@ export default {
     })
 
     const averageRating = computed(() => {
-      return reviewService.getAverageRating(movie.value?.id)
+      if (movieReviews.value.length === 0) return '0.0'
+      const sum = movieReviews.value.reduce((total, review) => total + review.rating, 0)
+      return (sum / movieReviews.value.length).toFixed(1)
     })
 
     const userHasReviewed = computed(() => {
@@ -577,6 +607,7 @@ export default {
       // Use await to properly pause until data is ready
       await loadMovie()
       await loadShowtimes()
+      openRequestedEditReview()
     })
 
     return {
@@ -612,6 +643,7 @@ export default {
       getStars,
       submitReview,
       editReview,
+      closeReviewModal,
       deleteReview,
       voteHelpful,
       canEditReview,

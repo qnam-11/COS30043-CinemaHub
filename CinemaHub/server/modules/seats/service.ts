@@ -38,11 +38,13 @@ class SeatService {
      * Get all locked seats for a showtime
      * Returns array of seat identifiers locked by any user
      */
-    getLockedSeats(showtimeId: string): string[] {
+    getLockedSeats(showtimeId: string, excludeUserId?: string): string[] {
         const showtimeSeats = this.seatLocks.get(showtimeId)
         if (!showtimeSeats) return []
 
-        return Object.keys(showtimeSeats)
+        return Object.entries(showtimeSeats)
+            .filter(([, lock]) => !excludeUserId || lock.userId !== excludeUserId)
+            .map(([seat]) => seat)
     }
 
     /**
@@ -220,25 +222,6 @@ class SeatService {
 
         console.log(`Booking confirmed for ${seats.length} seats by user ${userId}`)
         return { success: true }
-    }
-
-    /**
-     * Get statistics for debugging
-     */
-    getStats() {
-        const stats = {
-            totalShowtimes: this.seatLocks.size,
-            showtimes: [] as any[]
-        }
-
-        this.seatLocks.forEach((seats, showtimeId) => {
-            stats.showtimes.push({
-                showtimeId,
-                lockedSeats: Object.keys(seats).length
-            })
-        })
-
-        return stats
     }
 
     /**

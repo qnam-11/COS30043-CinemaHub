@@ -4,6 +4,7 @@ class BookingService {
     constructor() {
         this.storageKey = 'bookings'
         this.cartKey = 'cart'
+        this.bookingFee = 2.50
     }
 
     // Get all bookings from localStorage
@@ -51,6 +52,9 @@ class BookingService {
             language: bookingData.language,
             screenNumber: bookingData.screenNumber,
             seats: bookingData.seats, // Array of seat objects {row, number, type, price}
+            subtotal: bookingData.subtotal ?? bookingData.totalPrice,
+            fee: bookingData.fee ?? this.bookingFee,
+            total: bookingData.total ?? (bookingData.totalPrice + (bookingData.fee ?? this.bookingFee)),
             totalPrice: bookingData.totalPrice,
             bookingDate: new Date().toISOString(),
             status: 'confirmed', // confirmed, cancelled
@@ -135,7 +139,7 @@ class BookingService {
         const cancelledBookings = bookings.filter(b => b.status === 'cancelled').length
         const totalRevenue = bookings
             .filter(b => b.status === 'confirmed')
-            .reduce((sum, b) => sum + b.totalPrice, 0)
+            .reduce((sum, b) => sum + (b.total ?? b.totalPrice), 0)
 
         return {
             totalBookings,

@@ -1,360 +1,114 @@
-# CinemaHub - Movie Streaming & Booking Platform
+# CinemaHub - Movie Booking Platform
 
-A modern, full-stack web application for browsing movies and booking cinema tickets with real-time seat synchronization.
+A full-stack web application for browsing movies and booking cinema seats with real-time seat locking.
 
-## Project Overview
+- **Frontend:** Vue 3, Vue Router, Bootstrap 5, Vite, socket.io-client, vue3-google-login
+- **Backend:** Bun, Elysia, Socket.IO (attached to the same HTTP server and port as the API via `@socket.io/bun-engine`)
+- **Auth:** JWT access/refresh tokens signed with `jose`, bcrypt password hashing, Google Sign-In verified server-side
 
-CinemaHub is a responsive movie booking platform built with **Vue.js 3**, **Bun**, **Elysia**, and **Socket.IO**. The application features user authentication (including Google OAuth), movie management, and an advanced real-time seat booking system that prevents double bookings through WebSocket communication.
-
----
-
-## Features
-
-### Core Features
-- **Movie Browsing** - Search, filter, and sort movies by genre, year, rating
-- **Authentication** - Local registration/login + Google OAuth integration
-- **Real-Time Seat Booking** - Live seat synchronization across multiple users
-- **Movie Details** - Trailers, cast information, reviews, and showtimes
-- **News Section** - Latest cinema updates and announcements
-- **User Profiles** - Manage account and view booking history
-- **Responsive Design** - Optimized for desktop, tablet, and mobile
-
-### Advanced Features (Stage 3)
-- **WebSocket Communication** - Real-time seat locking with Socket.IO
-- **Conflict Prevention** - First-come-first-serve seat reservation
-- **Auto-Expiration** - 3-minute temporary locks with automatic cleanup
-- **Auto-Reconnection** - Handles network interruptions gracefully
-- **Visual Indicators** - 4 seat states with pulsing animations
-
----
-
-## Technologies Used
-
-### Frontend
-- **Vue.js 3.5.22** - Progressive JavaScript framework with Composition API
-- **Vue Router 4.6.3** - Client-side routing
-- **Bootstrap 5.3.8** - Responsive CSS framework
-- **Socket.IO Client 4.8.1** - WebSocket communication
-- **Vite 7.1.7** - Fast build tool and dev server
-
-### Backend
-- **Bun** - Fast JavaScript runtime (alternative to Node.js)
-- **Elysia** - Ergonomic web framework for Bun
-- **Socket.IO 4.8.1** - Real-time bidirectional event-based communication
-- **TypeScript** - Type-safe backend development
-
-### Authentication & Security
-- **jose 6.1.2** - JWT token generation/verification
-- **bcryptjs 3.0.3** - Password hashing
-- **vue3-google-login 2.0.34** - Google OAuth integration
-
----
+> **Demo only:** payment is a mock. No card details are requested, no money is charged and no email is sent.
 
 ## Prerequisites
 
-Before running this application, ensure you have the following installed:
+- [Bun](https://bun.com) 1.2 or newer (runs the server and the tests)
+- Git
 
-### Required Software
-
-1. **Bun** (v1.0.0 or higher) - JavaScript runtime
-   ```bash
-   # Windows (PowerShell)
-   powershell -c "irm bun.sh/install.ps1|iex"
-   
-   # macOS/Linux
-   curl -fsSL https://bun.sh/install | bash
-   
-   # Verify installation
-   bun --version
-   ```
-
-2. **Node.js** (v18.0.0 or higher) - Required for some npm packages
-   - Download from: https://nodejs.org/
-   - Verify: `node --version`
-
-3. **Git** - Version control
-   - Download from: https://git-scm.com/
-   - Verify: `git --version`
-
-### Optional (Recommended)
-- **Visual Studio Code** - Code editor
-- **Google Chrome** - For testing (any modern browser works)
-
----
-
-## Getting Started
-
-### Step 1: Clone the Repository
+## Setup
 
 ```bash
-# Clone the repository
 git clone https://github.com/qnam-11/COS30043-CinemaHub.git
-
-# Navigate to project directory
 cd COS30043-CinemaHub/CinemaHub
-```
-
-### Step 2: Install Dependencies
-
-```bash
-# Install all dependencies (frontend + backend)
-npm install
-
-# Alternative using Bun
 bun install
+cp .env.example .env
 ```
 
-This will install:
-- Vue.js and related packages
-- Socket.IO client and server
-- Elysia backend framework
-- Authentication libraries
-- Bootstrap CSS framework
-
-### Step 3: Configure Environment (Optional)
-
-Create a `.env` file in the `CinemaHub` directory (optional for development):
-
-```env
-# Frontend URL
-FRONTEND_URL=http://localhost:5173
-
-# JWT Secrets (use strong secrets in production)
-JWT_SECRET=your-super-secret-key-change-in-production
-JWT_REFRESH_SECRET=your-refresh-secret-key
-
-# Google OAuth (optional - for Google login)
-GOOGLE_CLIENT_ID=your-google-oauth-client-id
-```
-
-> **Note:** The app works without `.env` file using default localhost settings.
-
----
-
-## Running the Application
-
-### Option 1: Run Everything Together (Recommended)
+Generate two different secrets and put them in `.env`:
 
 ```bash
-# Start both backend and frontend simultaneously
-bun app
+openssl rand -hex 32   # ACCESS_TOKEN_SECRET
+openssl rand -hex 32   # REFRESH_TOKEN_SECRET
 ```
 
-This command starts:
-- **Backend Server** (Port 3000) - REST API with Elysia
-- **Socket.IO Server** (Port 3001) - Real-time WebSocket server
-- **Frontend Dev Server** (Port 5173) - Vite development server
+The server refuses to start if either secret is missing.
 
-**Expected Output:**
-```
-[server] Elysia is running at localhost:3000
-[server] Socket.IO real-time seat booking enabled on port 3001
-[dev] VITE v7.1.7  ready in 500 ms
-[dev] ➜  Local:   http://localhost:5173/
-```
+### Environment variables (`CinemaHub/.env`)
 
-### Option 2: Run Separately (For Debugging)
+| Variable | Used by | Purpose |
+|----------|---------|---------|
+| `ACCESS_TOKEN_SECRET` | Server | Signs 15-minute access tokens (required) |
+| `REFRESH_TOKEN_SECRET` | Server | Signs 7-day refresh tokens (required, different from above) |
+| `GOOGLE_CLIENT_ID` | Server | Google OAuth client ID; the server checks the ID token audience against it |
+| `FRONTEND_URL` | Server | Allowed CORS origin and Socket.IO origin (default `http://localhost:5173`) |
+| `PORT` | Server | API + Socket.IO port (default `3000`) |
+| `VITE_API_URL` | Frontend | API and Socket.IO base URL (default `http://localhost:3000`) |
+| `VITE_GOOGLE_CLIENT_ID` | Frontend | Same Google OAuth client ID as `GOOGLE_CLIENT_ID` |
+| `VITE_BASE_PATH` | Frontend | Deploy subpath, e.g. `/cos30043/s105551859/Project/COS30043-CinemaHub/cinema/`; leave empty for Vercel (`/`) |
 
-**Terminal 1 - Backend Server:**
-```bash
-npm run server
-```
+Google Sign-In also needs the deployed origin (for example `http://localhost:5173`) added to the Authorized JavaScript origins of the OAuth client in Google Cloud Console.
 
-**Terminal 2 - Frontend Dev Server:**
-```bash
-npm run dev
-```
-
----
-
-## Accessing the Application
-
-Once the servers are running, open your browser and navigate to:
-
-```
-http://localhost:5173
-```
-
-### Available Ports
-- **Frontend:** http://localhost:5173 (Vite)
-- **Backend API:** http://localhost:3000 (Elysia)
-- **Socket.IO:** http://localhost:3001 (WebSocket)
-
----
-
-## Demo Accounts
-
-### Admin Account
-```
-Username: Manager
-Password: admin123
-```
-**Permissions:** Can manage all movies, view analytics, access admin features
-
-### Regular User Account
-```
-Username: test
-Password: test123
-```
-**Permissions:** Can book tickets, manage own profile
-
-> **Or** register a new account or use **Google Sign-In**
-
----
-
-## Testing the Real-Time Feature
-
-To test the real-time seat booking:
-
-1. **Open the application** in your browser
-2. **Navigate to:** Movies → Select a movie → Choose showtime → Seat Selection
-3. **Open a second browser window** (or Incognito mode)
-4. **Go to the same showtime** in both windows
-5. **Select a seat in Window 1** - Watch it turn orange (locked) in Window 2
-6. **Try clicking the locked seat in Window 2** - You'll see "Seat is locked by another user"
-7. **Deselect in Window 1** - Watch it become available in Window 2 instantly
-
-**Look for the Live badge** to confirm real-time connection is active.
-
----
-
-## Building for Production
+## Running
 
 ```bash
-# Build optimized frontend
-npm run build
-
-# Preview production build
-npm run preview
+bun run app        # starts the API/Socket.IO server and Vite together
 ```
 
-The production files will be in the `dist/` directory.
+Or separately: `bun run server` (API + Socket.IO on port 3000) and `bun run dev` (Vite on port 5173). Open http://localhost:5173 and register an account.
 
----
+## Tests and build
 
-## Project Structure
+```bash
+bun test           # server security/auth/socket tests (uses a temporary data folder)
+bun run build      # production frontend build -> dist/
+```
+
+Tests cover: startup fails without secrets, forged Google credential is rejected, tokens signed with the old default secret are rejected, wrong password returns 401 JSON, `/users-data.json` is not served, and unauthenticated or forged-token sockets cannot connect or lock seats.
+
+## Project structure
 
 ```
 CinemaHub/
-├── public/                  # Static assets and JSON data
-│   ├── cinemas-data.json   # Cinema locations
-│   ├── movies-data.json    # Movie catalog
-│   ├── showtimes-data.json # Screening schedules
-│   ├── users-data.json     # User accounts
-│   └── images/             # Static images
-│
-├── server/                  # Backend (Bun + Elysia + Socket.IO)
+├── public/                 # Static JSON data (movies, cinemas, showtimes, news), images
+├── server/
 │   ├── index.ts            # Server entry point
-│   ├── db.json             # Refresh tokens storage
-│   ├── lib/                # Database operations
-│   └── modules/            # Feature modules
-│       ├── auth/           # Authentication logic
-│       └── seats/          # Real-time seat management
-│
-├── src/                     # Frontend (Vue.js 3)
-│   ├── main.js             # App entry point
-│   ├── App.vue             # Root component
-│   ├── components/         # Reusable components
-│   ├── composables/        # Vue composables (real-time logic)
-│   ├── router/             # Vue Router config
-│   ├── services/           # API services
-│   └── views/              # Page components
-│       ├── Home.vue
-│       ├── Movies.vue
-│       ├── SeatSelection.vue
-│       └── ...
-│
-├── package.json            # Dependencies and scripts
-├── vite.config.js          # Vite configuration
-└── tsconfig.json           # TypeScript config
+│   ├── app.ts              # Elysia app + Socket.IO on one server
+│   ├── app.test.ts         # bun test suite
+│   ├── lib/                # config, errors, JWT helpers, JSON user store
+│   ├── modules/auth/       # register, login, Google, refresh, logout, profile
+│   ├── modules/seats/      # in-memory seat locks + Socket.IO handlers
+│   └── data/               # local user/refresh-token store (git-ignored)
+├── src/
+│   ├── views/              # Home, Movies, MovieDetail, SeatSelection, Checkout, Profile, Login, Register, ...
+│   ├── services/           # auth (API) and browser-side data services
+│   ├── composables/        # useRealtimeSeats
+│   └── router/
+├── .env.example
+├── vite.config.js
+└── package.json
 ```
 
----
+User and refresh-token data live in `server/data/` (or `CINEMA_DATA_DIR`), which is git-ignored. Refresh tokens are stored as SHA-256 hashes only.
 
-## Available Scripts
+## How auth and seats work
 
-| Command | Description |
-|---------|-------------|
-| `npm run dev` | Start frontend development server (Vite) |
-| `npm run server` | Start backend server (Bun + Elysia + Socket.IO) |
-| `npm run app` | Start both frontend and backend concurrently |
-| `npm run build` | Build production-ready frontend |
-| `npm run preview` | Preview production build |
+- **Tokens:** access token (15 min) and refresh token (7 days). Refresh tokens are hashed at rest; logout revokes the refresh token.
+- **Google Sign-In:** the client sends only the Google ID token (`credential`). The server verifies its signature (Google JWKS), issuer, audience and expiry, then looks the user up by `sub`. It never links to an existing password/admin account by email.
+- **Socket.IO:** connects to the API server with the access token in `auth.token`. The server verifies it and takes the user id from the token, never from event payloads. The socket disconnects when the token expires or the user logs out; an expired token is refreshed and the socket reconnects.
+- **Seat locking:** joining a showtime sends the currently locked seats; clicking a seat asks the server to lock it and it is only selected after the server confirms. Locks expire after 3 minutes and are released on deselect, clear, leave or disconnect. An expiry disconnect keeps the locks while the client refreshes its token, and they still time out after 3 minutes. Past showtimes are hidden and rejected by the server.
 
----
+## Data storage status
 
-## Troubleshooting
+Movies, showtimes, likes, reviews and bookings are still stored in static JSON files / browser `localStorage`; seat locks are in memory on the server. Moving them to Neon Postgres behind server APIs is the remaining part of the remediation plan.
 
-### Issue: "Bun command not found"
-**Solution:** Install Bun using the command in Prerequisites section
+## Deployment notes
 
-### Issue: "Port 3000/3001/5173 already in use"
-**Solution:** 
-```bash
-# Windows - Kill processes on ports
-netstat -ano | findstr :3000
-taskkill /PID <PID> /F
+- Vercel (frontend only): build command `bun run build` in `CinemaHub/`, output `dist/`, base path `/`, with a rewrite of all paths to `index.html` for Vue Router deep links.
+- API server: run as one always-on instance. Seat locks are in memory and users/refresh tokens are local JSON files, so serverless or multi-instance hosts such as Vercel are not reliable for the API until a shared database is added.
+- Set `FRONTEND_URL` to the deployed site origin so CORS and Socket.IO accept it.
+- On a subpath host (Mercury), set `VITE_BASE_PATH` and `VITE_API_URL` at build time.
 
-# Or change ports in vite.config.js and server/index.ts
-```
+## Contributors
 
-### Issue: "Cannot connect to Socket.IO server"
-**Solution:** 
-- Ensure backend server is running (`npm run server`)
-- Check browser console for connection errors
-- Verify CORS settings in `server/index.ts`
+- [qnam-11](https://github.com/qnam-11)
+- [caphefalumi](https://github.com/caphefalumi)
 
-### Issue: "Google login not working"
-**Solution:** 
-- Google OAuth requires proper client ID configuration
-- For local development, local login works fine
-- See `.env` file configuration above
-
----
-
-## Documentation
-
-- **Project Report:** `PROJECT_REPORT.md` - Comprehensive project documentation
-- **Video Script:** `VIDEO_SCRIPT.md` - Tutorial script for Stage 3 feature
-- **Implementation Guide:** `IMPLEMENTATION_SUMMARY.md` - Real-time feature details
-- **Feature Guide:** `REALTIME_FEATURE_GUIDE.md` - Testing scenarios
-
----
-
-## Learning Outcomes
-
-This project demonstrates:
-- Modern Vue.js 3 development with Composition API
-- Real-time WebSocket communication with Socket.IO
-- JWT-based authentication with OAuth integration
-- RESTful API design with TypeScript
-- Responsive web design principles
-- State management and event-driven architecture
-- Production-ready code patterns
-
----
-
-## License
-
-This project is created for educational purposes as part of COS30043 - Interface Design and Development at Swinburne University of Technology.
-
----
-
-## Author
-
-**Course:** COS30043 - Interface Design and Development  
-**Institution:** Swinburne University of Technology  
-**Year:** 2025  
-**Repository:** [github.com/qnam-11/COS30043-CinemaHub](https://github.com/qnam-11/COS30043-CinemaHub)
-
----
-
-##  Acknowledgments
-
-- UI/UX inspired by [Stremio](https://www.stremio.com/)
-- Movie data structure based on TMDB
-- Real-time architecture inspired by production ticketing platforms
-
----
-
-**Last Updated:** November 24, 2025
+Course: COS30043 Interface Design and Development, Swinburne University of Technology.

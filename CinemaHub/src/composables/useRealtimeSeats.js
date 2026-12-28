@@ -1,223 +1,175 @@
 /**
- * This composable handles WebSocket connections for real-time seat synchronization
- * across multiple users. It manages:
- * - Connection lifecycle (connect/disconnect)
- * - Seat locking when users select seats (temporary reservation)
- * - Real-time updates when other users lock/unlock seats
- * - Automatic cleanup and reconnection handling
- * 
- * Key Concepts for Tutorial:
- * 1. Socket.IO rooms - Each showtime has its own room for isolated communication
- * 2. Reactive state - Vue's ref/reactive for automatic UI updates
- * 3. Event-driven architecture - Emit and listen to seat events
- * 4. Cleanup with onUnmounted - Prevent memory leaks
+ * Real-time seat synchronisation over Socket.IO.
+ * Connects to the API server with the access token; user identity comes from the token.
  */
 
 import { ref, onMounted, onUnmounted } from 'vue'
 import { io } from 'socket.io-client'
+import authService from '../services/authService'
 
-export function useRealtimeSeats(showtimeId, userId) {
-    // Reactive state - automatically triggers UI updates when changed
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
+
+export function useRealtimeSeats(showtimeId) {
     const socket = ref(null)
     const lockedSeats = ref(new Set()) // Seats locked by OTHER users
     const isConnected = ref(false)
     const connectionError = ref(null)
+    let refreshedOnce = false
+    const pendingLocks = new Map() // seat -> { promise, resolve, timer }
 
-    /**
-     * Initialize WebSocket connection
-     * Connect to the backend Socket.IO server and join the showtime-specific room
-     */
     const connect = () => {
         try {
-            // Connect to Socket.IO server (change URL for production)
-            socket.value = io('http://localhost:3001', {
-                transports: ['websocket', 'polling'], // Fallback to polling if WebSocket fails
+            const s = io(API_URL, {
+                transports: ['websocket'],
+                auth: { token: authService.getAccessToken() },
                 reconnection: true,
                 reconnectionAttempts: 5,
                 reconnectionDelay: 1000,
             })
+            socket.value = s
 
-            // Event: Connection successful
-            socket.value.on('connect', () => {
-                console.log('Connected to real-time server')
+            const refreshAndReconnect = async () => {
+                if (refreshedOnce) return
+                refreshedOnce = true
+                try {
+                    const token = await authService.refreshAccessToken()
+                    if (socket.value === s) {
+                        s.auth = { token }
+                        s.connect()
+                    }
+                } catch (e) {
+                    connectionError.value = 'Session expired. Please sign in again.'
+                }
+            }
+
+            s.on('connect', () => {
                 isConnected.value = true
                 connectionError.value = null
-
-                // Join the room for this specific showtime
-                socket.value.emit('join-showtime', { showtimeId, userId })
+                refreshedOnce = false
+                s.emit('join-showtime', { showtimeId })
             })
 
-            // Event: Receive initial locked seats when joining
-            socket.value.on('initial-locked-seats', (seats) => {
-                console.log('Received initial locked seats:', seats)
+            s.on('initial-locked-seats', (seats) => {
                 lockedSeats.value = new Set(seats)
             })
 
-            // Event: Another user locked a seat
-            socket.value.on('seat-locked', ({ seat, lockedBy }) => {
-                // Only update if it's locked by someone else
-                if (lockedBy !== userId) {
-                    console.log(`Seat ${seat} locked by another user`)
-                    lockedSeats.value.add(seat)
-                }
+            s.on('showtime-error', ({ error }) => {
+                connectionError.value = error
             })
 
-            // Event: A seat was unlocked (user deselected or timeout)
-            socket.value.on('seat-unlocked', ({ seat }) => {
-                console.log(`Seat ${seat} unlocked`)
+            // Sent only to other sockets in the room
+            s.on('seat-locked', ({ seat }) => {
+                lockedSeats.value.add(seat)
+            })
+
+            s.on('seat-unlocked', ({ seat }) => {
                 lockedSeats.value.delete(seat)
             })
 
-            // Event: Seat permanently booked (checkout completed)
-            socket.value.on('seat-booked', ({ seat }) => {
-                console.log(`Seat ${seat} permanently booked`)
-                // Keep it locked - it's now occupied
-            })
+            const settleLock = (seat, success) => {
+                const pending = pendingLocks.get(seat)
+                if (!pending) return
+                clearTimeout(pending.timer)
+                pendingLocks.delete(seat)
+                pending.resolve(success)
+            }
+            s.on('lock-success', ({ seat }) => settleLock(seat, true))
+            s.on('lock-failed', ({ seat }) => settleLock(seat, false))
 
-            // Event: Connection error
-            socket.value.on('connect_error', (error) => {
-                console.error('Connection error:', error.message)
+            // Keep it locked - it's now occupied
+            s.on('seat-booked', () => {})
+
+            s.on('connect_error', (error) => {
                 isConnected.value = false
                 connectionError.value = error.message
+                // Access token expired: refresh once, then reconnect with the new token
+                if (error.message === 'Unauthorized') refreshAndReconnect()
             })
 
-            // Event: Disconnected from server
-            socket.value.on('disconnect', (reason) => {
-                console.log('Disconnected:', reason)
+            s.on('disconnect', (reason) => {
                 isConnected.value = false
+                // Server-initiated disconnects (token expiry, logout) do not auto-reconnect.
+                if (reason === 'io server disconnect') refreshAndReconnect()
             })
-
         } catch (error) {
-            console.error('Failed to initialize socket:', error)
             connectionError.value = error.message
         }
     }
 
-    /**
-     * Lock a seat (temporary reservation)
-     * Call this when user selects a seat
-     * 
-     * @param {string} seat - Seat identifier (e.g., "A-1")
-     * @returns {boolean} - Success status
-     */
-    const lockSeat = (seat) => {
-        if (!socket.value || !isConnected.value) {
-            console.warn('Cannot lock seat - not connected')
-            return false
+    const cancelPendingLocks = () => {
+        const entries = [...pendingLocks.entries()]
+        for (const [seat, pending] of entries) {
+            clearTimeout(pending.timer)
+            pendingLocks.delete(seat)
+            pending.resolve('cancelled')
+            if (socket.value) socket.value.emit('unlock-seat', { showtimeId, seat })
         }
-
-        // Check if seat is already locked by another user
-        if (lockedSeats.value.has(seat)) {
-            console.warn(`Seat ${seat} is already locked by another user`)
-            return false
-        }
-
-        // Emit lock event to server
-        socket.value.emit('lock-seat', {
-            showtimeId,
-            seat,
-            userId
-        })
-
-        return true
     }
 
-    /**
-     * Unlock a seat (cancel reservation)
-     * Call this when user deselects a seat
-     * 
-     * @param {string} seat - Seat identifier (e.g., "A-1")
-     */
+    // Resolves true/false after server confirmation, or 'cancelled' when cleared/unmounted.
+    const lockSeat = (seat) => {
+        const existing = pendingLocks.get(seat)
+        if (existing) return existing.promise
+        if (!socket.value || !isConnected.value || lockedSeats.value.has(seat)) {
+            return Promise.resolve(false)
+        }
+        let resolve
+        const promise = new Promise(r => { resolve = r })
+        const timer = setTimeout(() => {
+            pendingLocks.delete(seat)
+            resolve(false)
+        }, 5000)
+        pendingLocks.set(seat, { promise, resolve, timer })
+        socket.value.emit('lock-seat', { showtimeId, seat })
+        return promise
+    }
+
     const unlockSeat = (seat) => {
         if (!socket.value || !isConnected.value) {
-            console.warn('Cannot unlock seat - not connected')
             return
         }
-
-        socket.value.emit('unlock-seat', {
-            showtimeId,
-            seat,
-            userId
-        })
+        socket.value.emit('unlock-seat', { showtimeId, seat })
     }
 
-    /**
-     * Unlock multiple seats at once
-     * Useful when clearing all selections
-     * 
-     * @param {Array<string>} seats - Array of seat identifiers
-     */
     const unlockSeats = (seats) => {
+        cancelPendingLocks()
         seats.forEach(seat => unlockSeat(seat))
     }
 
-    /**
-     * Check if a seat is locked by another user
-     * 
-     * @param {string} seat - Seat identifier (e.g., "A-1")
-     * @returns {boolean}
-     */
     const isSeatLockedByOthers = (seat) => {
         return lockedSeats.value.has(seat)
     }
 
-    /**
-     * Confirm booking (convert temporary locks to permanent bookings)
-     * Call this after successful payment/checkout
-     * 
-     * @param {Array<string>} seats - Array of seat identifiers
-     */
     const confirmBooking = (seats) => {
         if (!socket.value || !isConnected.value) {
-            console.warn('Cannot confirm booking - not connected')
             return
         }
-
-        socket.value.emit('confirm-booking', {
-            showtimeId,
-            seats,
-            userId
-        })
+        socket.value.emit('confirm-booking', { showtimeId, seats })
     }
 
-    /**
-     * Disconnect from real-time server
-     * Call this when component unmounts or user leaves page
-     */
     const disconnect = () => {
+        cancelPendingLocks()
         if (socket.value) {
-            // Leave the showtime room
-            socket.value.emit('leave-showtime', { showtimeId, userId })
-
-            // Disconnect socket
+            socket.value.emit('leave-showtime', { showtimeId })
             socket.value.disconnect()
             socket.value = null
-
-            console.log('Disconnected from real-time server')
         }
-
         isConnected.value = false
         lockedSeats.value.clear()
     }
 
-    // Lifecycle: Connect on mount
     onMounted(() => {
         connect()
     })
 
-    // Lifecycle: Disconnect on unmount (cleanup)
     onUnmounted(() => {
         disconnect()
     })
 
-    // Return public API
     return {
-        // State
         isConnected,
         connectionError,
         lockedSeats,
-
-        // Methods
         lockSeat,
         unlockSeat,
         unlockSeats,

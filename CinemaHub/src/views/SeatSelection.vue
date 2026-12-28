@@ -143,9 +143,13 @@
                 <span>{{ type.label }} × {{ type.count }}</span>
                 <span>${{ (showtime.price[key] * type.count).toFixed(2) }}</span>
               </div>
+              <div class="price-item" v-if="totalPrice > 0">
+                <span>Booking Fee</span>
+                <span>${{ bookingFee.toFixed(2) }}</span>
+              </div>
               <div class="price-item total">
                 <strong>Total</strong>
-                <strong>${{ totalPrice.toFixed(2) }}</strong>
+                <strong>${{ grandTotal.toFixed(2) }}</strong>
               </div>
             </div>
 
@@ -167,6 +171,9 @@
             <div class="alert alert-info mt-3" v-if="validationMessage">
               {{ validationMessage }}
             </div>
+            <div class="alert alert-warning mt-3" v-if="connectionError">
+              {{ connectionError }}
+            </div>
           </div>
         </div>
       </div>
@@ -180,8 +187,8 @@ import { useRoute, useRouter } from 'vue-router'
 import moviesService from '../services/moviesService'
 import cinemaService from '../services/cinemaService'
 import bookingService from '../services/bookingService'
-import authService from '../services/authService'
 import { useRealtimeSeats } from '../composables/useRealtimeSeats'
+import { showtimeInstant } from '../utils/venueTime'
 
 export default {
   name: 'SeatSelection',
@@ -203,10 +210,7 @@ export default {
     })
 
     const validationMessage = ref('')
-
-    // Get current user for real-time features
-    const currentUser = authService.getCurrentUser()
-    const userId = currentUser ? currentUser.username : `guest-${Date.now()}`
+    const pendingSeats = new Set()
 
     // Initialize real-time seat management
     // This composable handles WebSocket connection and seat locking
@@ -220,7 +224,7 @@ export default {
       unlockSeats,
       isSeatLockedByOthers,
       confirmBooking
-    } = useRealtimeSeats(showtimeId.toString(), userId)
+    } = useRealtimeSeats(showtimeId.toString())
 
     const loadData = async () => {
       const showtimeId = parseInt(route.params.showtimeId)
@@ -231,10 +235,15 @@ export default {
       await moviesService.loadMovies()
 
       showtime.value = cinemaService.getShowtimeById(showtimeId)
-      movie.value = moviesService.getMovieById(movieId)
+      movie.value = await moviesService.getMovieById(movieId)
 
       if (!showtime.value || !movie.value) {
         router.push('/movies')
+        return
+      }
+
+      if (showtimeInstant(showtime.value.date, showtime.value.time) <= new Date()) {
+        router.push(`/movies/${movie.value.id}`)
         return
       }
 
@@ -262,7 +271,7 @@ export default {
       }))
     }
 
-    const toggleSeat = (row, number) => {
+    const toggleSeat = async (row, number) => {
       // Check if seat is occupied
       const rowData = seatLayout.value.find(r => r.row === row)
       const seat = rowData.seats.find(s => s.number === number)
@@ -272,6 +281,7 @@ export default {
       }
 
       const seatId = `${row}-${number}`
+      if (pendingSeats.has(seatId)) return
 
       // REAL-TIME FEATURE: Check if seat is locked by another user
       if (isSeatLockedByOthers(seatId)) {
@@ -286,8 +296,7 @@ export default {
 
       if (seatIndex > -1) {
         // Remove seat - unlock it in real-time
-        selectedSeats.value.splice(seatIndex, 1)
-        unlockSeat(seatId)
+        removeSeat({ row, number })
       } else {
         // Add seat (max 10 seats)
         if (selectedSeats.value.length >= 10) {
@@ -296,10 +305,20 @@ export default {
           return
         }
 
-        // REAL-TIME FEATURE: Try to lock the seat
-        const lockSuccess = lockSeat(seatId)
-        if (lockSuccess) {
-          selectedSeats.value.push({ row, number })
+        // REAL-TIME FEATURE: Try to lock the seat; only select after server confirms
+        pendingSeats.add(seatId)
+        let lockResult
+        try {
+          lockResult = await lockSeat(seatId)
+        } finally {
+          pendingSeats.delete(seatId)
+        }
+        if (lockResult === true) {
+          if (!selectedSeats.value.some(s => s.row === row && s.number === number)) {
+            selectedSeats.value.push({ row, number })
+          }
+        } else if (lockResult === 'cancelled') {
+          return
         } else {
           validationMessage.value = `Seat ${row}${number} was just selected by another user`
           setTimeout(() => validationMessage.value = '', 3000)
@@ -323,6 +342,7 @@ export default {
       )
       if (index > -1) {
         selectedSeats.value.splice(index, 1)
+        unlockSeat(`${seat.row}-${seat.number}`)
       }
     }
 
@@ -403,6 +423,9 @@ export default {
         language: showtime.value.language,
         screenNumber: showtime.value.screenNumber,
         seats,
+        subtotal: totalPrice.value,
+        fee: bookingFee,
+        total: grandTotal.value,
         totalPrice: totalPrice.value
       }
 
@@ -437,6 +460,9 @@ export default {
       return total
     })
 
+    const bookingFee = bookingService.bookingFee
+    const grandTotal = computed(() => totalPrice.value > 0 ? totalPrice.value + bookingFee : 0)
+
     const canProceed = computed(() => {
       const totalTickets = getTotalTickets()
       return (
@@ -459,6 +485,8 @@ export default {
       ticketTypes,
       validationMessage,
       totalPrice,
+      bookingFee,
+      grandTotal,
       canProceed,
       toggleSeat,
       isSeatSelected,

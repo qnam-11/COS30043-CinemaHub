@@ -15,24 +15,11 @@ export const AuthModel = {
   }),
 
   googleBody: t.Object({
-    email: t.String(),
-    googleId: t.String(),
-    firstName: t.Optional(t.String()),
-    lastName: t.Optional(t.String())
+    credential: t.String()
   }),
 
   refreshBody: t.Object({
     refreshToken: t.String()
-  }),
-
-  userResponse: t.Object({
-    id: t.Number(),
-    username: t.String(),
-    email: t.String(),
-    firstName: t.Optional(t.String()),
-    lastName: t.Optional(t.String()),
-    provider: t.String(),
-    role: t.String()
   })
 }
 

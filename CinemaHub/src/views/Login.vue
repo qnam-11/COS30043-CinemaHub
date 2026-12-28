@@ -44,13 +44,19 @@
                 <span v-else>Sign In</span>
               </button>
 
-              <div class="handle-google-login mb-3 text-center">
-                <GoogleLogin 
-                  :callback="handleGoogleLogin" 
-                  popup-type="TOKEN"
-                  :disabled="isAnyLoading"
-                >
-                  <button type="button" class="btn btn-primary w-100" :disabled="isAnyLoading">
+              <div class="mb-3 text-center">
+                <!--
+                  renderButton mounts Google's invisible click target onto this div.
+                  The visible styled button sits on top via CSS and forwards clicks to it.
+                  This avoids Google's One Tap suppression cooldown that blocks prompt().
+                -->
+                <div class="google-btn-wrapper">
+                  <div ref="googleBtnMount" class="google-btn-mount"></div>
+                  <button
+                    type="button"
+                    class="btn btn-primary w-100 google-btn-overlay"
+                    :disabled="isAnyLoading"
+                  >
                     <svg style="width: 20px; height: 20px; margin-right: 8px; vertical-align: text-bottom;" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                       <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#FFFFFF"/>
                       <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#FFFFFF"/>
@@ -60,16 +66,16 @@
                     <span v-if="googleLoading">Connecting...</span>
                     <span v-else>Sign in with Google</span>
                   </button>
-                </GoogleLogin>
+                </div>
               </div>
-             
+
               <div v-if="error" class="alert alert-danger" role="alert">
                 {{ error }}
               </div>
 
               <div class="text-center">
                 <p class="text-muted">
-                  Don't have an account? 
+                  Don't have an account?
                   <router-link to="/register" class="auth-link">Sign up</router-link>
                 </p>
               </div>
@@ -84,21 +90,10 @@
 
 <script>
 import authService from '../services/authService'
-import { GoogleLogin } from "vue3-google-login"
+import { googleSdkLoaded } from 'vue3-google-login'
 
 export default {
   name: 'LoginPage',
-  data() {
-    return {
-      username: '',
-      password: '',
-      error: '',
-      loading: false
-    }
-  },
-  components: {
-    GoogleLogin
-  },
   computed: {
     isAnyLoading() {
       return this.loading || this.googleLoading
@@ -113,53 +108,44 @@ export default {
       googleLoading: false
     }
   },
+  mounted() {
+    // Mount an invisible Google button on the hidden div. renderButton always
+    // opens the account picker on click and ignores the One Tap suppression
+    // cooldown that blocks prompt() after a dismissal.
+    googleSdkLoaded((google) => {
+      google.accounts.id.initialize({
+        client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+        callback: this.handleGoogleCredential,
+      })
+      google.accounts.id.renderButton(this.$refs.googleBtnMount, {
+        type: 'standard',
+        size: 'large',
+        width: '400',
+      })
+    })
+  },
   methods: {
     async handleLogin() {
       this.error = ''
       this.loading = true
-
       try {
         await authService.login(this.username, this.password)
-        // navigate to redirect (or movies)
         await this.$router.push(this.$route.query.redirect || '/movies')
       } catch (error) {
         this.error = error.message
       } finally {
         this.loading = false
       }
-    }
+    },
 
-    ,
-    async handleGoogleLogin(response) {
-      // response may contain access_token or credential (id_token)
+    async handleGoogleCredential(response) {
       this.error = ''
       this.googleLoading = true
       try {
-        let profile = null
-        if (response && response.access_token) {
-          // fetch profile from Google userinfo endpoint
-          const infoRes = await fetch(`https://www.googleapis.com/oauth2/v3/userinfo?access_token=${encodeURIComponent(response.access_token)}`)
-          if (!infoRes.ok) throw new Error('Failed to fetch Google profile')
-          profile = await infoRes.json()
-        } else if (response && response.credential) {
-          // credential is an id_token
-          const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(response.credential)}`)
-          if (!infoRes.ok) throw new Error('Failed to verify Google id token')
-          profile = await infoRes.json()
-        } else {
-          throw new Error('No Google token returned')
+        if (!response?.credential) {
+          throw new Error('Google did not return a token. Please try again.')
         }
-
-        // profile should contain email, sub (google id), given_name, family_name
-        const googleProfile = {
-          email: profile.email,
-          googleId: profile.sub || profile.id,
-          firstName: profile.given_name || profile.name || '',
-          lastName: profile.family_name || ''
-        }
-
-        await authService.googleLogin(googleProfile)
-        // after successful login, navigate to home
+        await authService.googleLogin(response.credential)
         await this.$router.push('/')
       } catch (err) {
         this.error = err.message || 'Google login failed'
@@ -185,11 +171,6 @@ export default {
   border-radius: 16px;
   border: 1px solid rgba(139, 92, 246, 0.2);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
-}
-
-.auth-icon {
-  font-size: 4rem;
-  margin-bottom: 1rem;
 }
 
 .auth-title {
@@ -250,16 +231,6 @@ export default {
   cursor: not-allowed;
 }
 
-.handle-google-login {
-  width: 100%;
-}
-
-.handle-google-login :deep(.google-btn-wrapper),
-.handle-google-login :deep(div) {
-  width: 100% !important;
-  display: block;
-}
-
 .auth-link {
   color: #462b83;
   text-decoration: none;
@@ -290,9 +261,39 @@ export default {
   .auth-card {
     padding: 2rem;
   }
-  
+
   .auth-title {
     font-size: 1.75rem;
   }
+}
+
+/* Google button overlay: the invisible Google-rendered button sits on top
+   of our styled button and handles all click events. Our button is purely
+   visual — pointer-events: none so clicks pass through to Google's iframe. */
+.google-btn-wrapper {
+  position: relative;
+  width: 100%;
+}
+
+.google-btn-mount {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;        /* invisible but clickable */
+  overflow: hidden;
+}
+
+.google-btn-mount :deep(div),
+.google-btn-mount :deep(iframe) {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.google-btn-overlay {
+  position: relative;
+  z-index: 0;
+  pointer-events: none;  /* clicks fall through to the Google iframe above */
+  width: 100%;
+  display: block;
 }
 </style>

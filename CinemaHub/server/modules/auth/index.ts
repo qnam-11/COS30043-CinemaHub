@@ -1,46 +1,39 @@
 import { Elysia } from 'elysia'
 import { AuthService } from './service'
 import { AuthModel } from './model'
+import { AppError } from '../../lib/errors'
+
+function bearerToken(request: Request) {
+  const auth = request.headers.get('authorization')
+  if (!auth || !auth.startsWith('Bearer ')) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Missing auth token')
+  }
+  return auth.slice('Bearer '.length)
+}
 
 export const auth = new Elysia({ prefix: '/auth' })
-  .post('/register', async ({ body }) => {
-    const res = await AuthService.register(body)
-    return res
+  .post('/register', async ({ body, status }) => {
+    return status(201, await AuthService.register(body))
   }, { body: AuthModel.registerBody })
 
   .post('/login', async ({ body }) => {
-    const res = await AuthService.login(body)
-    return res
+    return AuthService.login(body)
   }, { body: AuthModel.loginBody })
 
-  // client-side Google sign-in: receives profile from client (email, googleId, ...)
   .post('/google', async ({ body }) => {
-    const res = await AuthService.googleAuthenticate(body)
-    return res
+    return AuthService.googleAuthenticate(body)
   }, { body: AuthModel.googleBody })
 
   .post('/refresh', async ({ body }) => {
-    const { refreshToken } = body as any
-    const res = await AuthService.refresh(refreshToken)
-    return res
+    return AuthService.refresh((body as any).refreshToken)
   }, { body: AuthModel.refreshBody })
 
   .post('/logout', async ({ body }) => {
-    const { refreshToken } = body as any
-    const res = await AuthService.logout(refreshToken)
-    return res
+    return AuthService.logout((body as any).refreshToken)
   }, { body: AuthModel.refreshBody })
 
-  .get('/profile', async (ctx: any) => {
-    const auth = ctx.request.headers.get('authorization')
-    if (!auth || !auth.startsWith('Bearer ')) return ctx.response({ message: 'Missing auth' }, 401)
-    const token = auth.split(' ')[1]
-    try {
-      const res = await AuthService.profile(token)
-      return res
-    } catch (e: any) {
-      return ctx.response({ message: e.message || 'Invalid token' }, 401)
-    }
+  .get('/profile', async ({ request }) => {
+    return AuthService.profile(bearerToken(request))
   })
 
 export default auth

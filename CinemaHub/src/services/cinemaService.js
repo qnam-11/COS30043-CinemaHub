@@ -1,3 +1,5 @@
+import { resolveDate } from '../utils/venueTime'
+
 class CinemaService {
     constructor() {
         this.cinemas = []
@@ -20,7 +22,8 @@ class CinemaService {
         try {
             const baseUrl = import.meta.env.BASE_URL || '/'
             const response = await fetch(`${baseUrl}showtimes-data.json`)
-            this.showtimes = await response.json()
+            const list = await response.json()
+            this.showtimes = list.map(s => resolveDate(s))
             return this.showtimes
         } catch (error) {
             console.error('Error loading showtimes:', error)

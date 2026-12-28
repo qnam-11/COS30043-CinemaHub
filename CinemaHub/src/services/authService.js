@@ -1,8 +1,25 @@
 // Authentication service that talks to the backend (Elysia)
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
+
+async function readJson(res) {
+    try {
+        return await res.json()
+    } catch {
+        return null
+    }
+}
+
+async function parseResponse(res, fallbackMessage) {
+    const data = await readJson(res)
+    if (!res.ok) {
+        throw new Error(data?.message || fallbackMessage)
+    }
+    return data
+}
+
 class AuthService {
     constructor() {
-        // Elysia backend runs on port 3000 (app/index.ts)
-        this.BASE_URL = 'http://localhost:3000'
+        this.BASE_URL = API_URL
         this.currentUser = this.loadUser()
     }
 
@@ -46,8 +63,7 @@ class AuthService {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(userData)
         })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.message || 'Registration failed')
+        const data = await parseResponse(res, 'Registration failed')
 
         this.setTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken })
         this.saveUser(data.user)
@@ -60,24 +76,21 @@ class AuthService {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ usernameOrEmail, password })
         })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.message || 'Login failed')
+        const data = await parseResponse(res, 'Login failed')
 
         this.setTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken })
         this.saveUser(data.user)
         return data.user
     }
 
-    // Google login: client collects google profile (or token) and sends to backend
-    async googleLogin(googleProfile) {
-        // googleProfile should include: { email, googleId, firstName, lastName }
+    // Google login: sends the Google ID token credential; the server verifies it.
+    async googleLogin(credential) {
         const res = await fetch(`${this.BASE_URL}/auth/google`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(googleProfile)
+            body: JSON.stringify({ credential })
         })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.message || 'Google login failed')
+        const data = await parseResponse(res, 'Google login failed')
 
         this.setTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken })
         this.saveUser(data.user)
@@ -92,12 +105,13 @@ class AuthService {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ refreshToken })
         })
-        const data = await res.json()
         if (!res.ok) {
             // clear auth on invalid refresh
             this.clearAuth()
-            throw new Error(data.message || 'Could not refresh token')
+            const data = await readJson(res)
+            throw new Error(data?.message || 'Could not refresh token')
         }
+        const data = await parseResponse(res, 'Could not refresh token')
         localStorage.setItem('accessToken', data.accessToken)
         return data.accessToken
     }

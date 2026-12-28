@@ -45,90 +45,17 @@
               </div>
               <div class="price-row total">
                 <strong>Total Amount</strong>
-                <strong>${{ cart.totalPrice.toFixed(2) }}</strong>
+                <strong>${{ cartTotal.toFixed(2) }}</strong>
               </div>
             </div>
           </div>
 
           <!-- Payment Section -->
           <div class="checkout-section mt-4">
-            <h4>Payment Method</h4>
-            <p class="text-muted mb-3">
-              <small>This is a mock payment. Transactions can not be made.</small>
+            <h4>Payment (Demo)</h4>
+            <p class="text-muted mb-0">
+              <small>This is a demo booking. No payment details are requested and no money is charged.</small>
             </p>
-
-            <div class="payment-methods mb-4">
-              <div 
-                v-for="method in paymentMethods" 
-                :key="method.id"
-                class="payment-method"
-                :class="{ 'selected': selectedPayment === method.id }"
-                @click="selectedPayment = method.id"
-              >
-                <input 
-                  type="radio" 
-                  :id="method.id" 
-                  :value="method.id"
-                  v-model="selectedPayment"
-                />
-                <label :for="method.id">
-                  <span class="payment-icon mdi" :class="method.icon"></span>
-                  <span class="payment-name">{{ method.name }}</span>
-                </label>
-              </div>
-            </div>
-
-            <!-- Example Card Form -->
-            <div v-if="selectedPayment === 'card'" class="card-form">
-              <div class="mb-3">
-                <label class="form-label">Card Number</label>
-                <input 
-                  type="text" 
-                  class="form-control"
-                  v-model="cardDetails.number"
-                  placeholder="1234 5678 9012 3456"
-                  maxlength="19"
-                />
-              </div>
-              <div class="row">
-                <div class="col-md-6 mb-3">
-                  <label class="form-label">Expiry Date</label>
-                  <input 
-                    type="text" 
-                    class="form-control"
-                    v-model="cardDetails.expiry"
-                    placeholder="MM/YY"
-                    maxlength="5"
-                  />
-                </div>
-                <div class="col-md-6 mb-3">
-                  <label class="form-label">CVV</label>
-                  <input 
-                    type="text" 
-                    class="form-control"
-                    v-model="cardDetails.cvv"
-                    placeholder="1234"
-                    maxlength="4"
-                  />
-                </div>
-              </div>
-              <div class="mb-3">
-                <label class="form-label">Cardholder Name</label>
-                <input 
-                  type="text" 
-                  class="form-control"
-                  v-model="cardDetails.name"
-                  placeholder="Ngoc Nam"
-                />
-              </div>
-            </div>
-
-            <!-- Digital Wallet Info -->
-            <div v-if="selectedPayment === 'paypal' || selectedPayment === 'gpay'" class="wallet-info">
-              <p class="text-muted">
-                You will be redirected to {{ getPaymentName(selectedPayment) }} to complete your payment.
-              </p>
-            </div>
           </div>
         </div>
 
@@ -139,7 +66,7 @@
             
             <div class="summary-item">
               <span>Tickets ({{ cart.seats.length }})</span>
-              <span>${{ cart.totalPrice.toFixed(2) }}</span>
+              <span>${{ cartSubtotal.toFixed(2) }}</span>
             </div>
             <div class="summary-item">
               <span>Booking Fee</span>
@@ -147,7 +74,7 @@
             </div>
             <div class="summary-item total">
               <strong>Total</strong>
-              <strong>${{ grandTotal.toFixed(2) }}</strong>
+              <strong>${{ cartTotal.toFixed(2) }}</strong>
             </div>
 
             <button 
@@ -156,7 +83,7 @@
               :disabled="processing || !canCheckout"
             >
               <span v-if="processing"><span class="mdi mdi-loading mdi-spin"></span> Processing...</span>
-              <span v-else><span class="mdi mdi-ticket"></span> Confirm & Pay ${{ grandTotal.toFixed(2) }}</span>
+              <span v-else><span class="mdi mdi-ticket"></span> Confirm Booking (Demo) ${{ cartTotal.toFixed(2) }}</span>
             </button>
 
             <!-- Terms -->
@@ -177,7 +104,7 @@
         <div class="success-icon"><span class="mdi mdi-check-circle"></span></div>
         <h3>Booking Confirmed!</h3>
         <p class="booking-code">Booking Code: <strong>{{ bookingCode }}</strong></p>
-        <p class="text-muted">A confirmation email has been sent to your registered email address.</p>
+        <p class="text-muted">Demo booking confirmed. No payment was taken and no email is sent.</p>
         
         <div class="booking-details-modal">
           <p><strong>{{ cart.movieTitle }}</strong></p>
@@ -211,22 +138,6 @@ export default {
     const showSuccessModal = ref(false)
     const bookingCode = ref('')
 
-    const selectedPayment = ref('card')
-    const cardDetails = ref({
-      number: '',
-      expiry: '',
-      cvv: '',
-      name: ''
-    })
-
-    const paymentMethods = [
-      { id: 'card', name: 'Credit/Debit Card', icon: 'mdi-credit-card' },
-      { id: 'paypal', name: 'PayPal', icon: 'mdi-paypal' },
-      { id: 'gpay', name: 'Google Pay', icon: 'mdi-google' }
-    ]
-
-    const bookingFee = 2.50
-
     const loadCart = () => {
       cart.value = bookingService.getCart()
       if (!cart.value) {
@@ -247,24 +158,10 @@ export default {
       return grouped
     })
 
-    const grandTotal = computed(() => {
-      return cart.value ? cart.value.totalPrice + bookingFee : 0
-    })
-
-    const canCheckout = computed(() => {
-      if (!selectedPayment.value) return false
-      
-      if (selectedPayment.value === 'card') {
-        return (
-          cardDetails.value.number.length >= 13 &&
-          cardDetails.value.expiry.length === 5 &&
-          cardDetails.value.cvv.length === 3 &&
-          cardDetails.value.name.length > 0
-        )
-      }
-      
-      return true
-    })
+    const cartSubtotal = computed(() => cart.value ? (cart.value.subtotal ?? cart.value.totalPrice) : 0)
+    const bookingFee = computed(() => cart.value ? (cart.value.fee ?? bookingService.bookingFee) : 0)
+    const cartTotal = computed(() => cart.value ? (cart.value.total ?? (cartSubtotal.value + bookingFee.value)) : 0)
+    const canCheckout = computed(() => !!cart.value && cart.value.seats.length > 0)
 
     const getTicketLabel = (type) => {
       const labels = {
@@ -274,11 +171,6 @@ export default {
         senior: 'Senior'
       }
       return labels[type] || type
-    }
-
-    const getPaymentName = (id) => {
-      const method = paymentMethods.find(m => m.id === id)
-      return method ? method.name : ''
     }
 
     const formatDateTime = (date, time) => {
@@ -343,15 +235,12 @@ export default {
       processing,
       showSuccessModal,
       bookingCode,
-      selectedPayment,
-      cardDetails,
-      paymentMethods,
       bookingFee,
       groupedSeats,
-      grandTotal,
+      cartSubtotal,
+      cartTotal,
       canCheckout,
       getTicketLabel,
-      getPaymentName,
       formatDateTime,
       confirmBooking,
       viewBooking,

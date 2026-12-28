@@ -23,7 +23,7 @@
           </div>
           <div class="col-lg-6 col-md-12 mt-4 mt-lg-0">
             <img 
-              src="/images/HomePage-CinemaPic.jpg"
+              :src="baseUrl + 'images/HomePage-CinemaPic.jpg'"
               alt="Cinema Experience" 
               class="hero-image img-fluid rounded shadow-lg"
             />
@@ -77,7 +77,7 @@
           <div class="col-md-6 col-sm-12 mb-4">
             <router-link to="/movies" class="showcase-card">
               <img 
-                src="/images/HomePage-PremiumTheater.jpg" 
+                :src="baseUrl + 'images/HomePage-PremiumTheater.jpg'" 
                 alt="Movie Theater" 
                 class="showcase-image img-fluid rounded"
               />
@@ -90,7 +90,7 @@
           <div class="col-md-6 col-sm-12 mb-4">
             <router-link to="/news" class="showcase-card">
               <img 
-                src="/images/HomePage-News.jpg" 
+                :src="baseUrl + 'images/HomePage-News.jpg'" 
                 alt="Streaming Service" 
                 class="showcase-image img-fluid rounded"
               />
@@ -109,6 +109,11 @@
 <script>
 export default {
   name: 'HomePage',
+  data() {
+    return {
+      baseUrl: import.meta.env.BASE_URL || '/'
+    }
+  },
   mounted() {
     window.scrollTo(0, 0)
   }
